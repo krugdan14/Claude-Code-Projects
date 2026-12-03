@@ -171,6 +171,8 @@ SELECT s.game_id, s.season, s.week, s.game_type, s.gameday, g.weekday,
        s.team, s.opponent, s.is_home, s.is_played, s.points_for, s.points_against,
        CASE WHEN NOT s.is_played THEN NULL WHEN s.points_for > s.points_against THEN 'W'
             WHEN s.points_for < s.points_against THEN 'L' ELSE 'T' END AS result,
+       CASE WHEN s.is_played THEN concat(s.team, ' ', s.points_for, ', ', s.opponent, ' ', s.points_against)
+            ELSE 'not played yet' END AS final_score,  -- e.g. 'KC 27, BAL 20'
        s.team_spread,  -- sportsbook style from this team's side: -3.5 = favored by 3.5, +3.5 = underdog
        CASE WHEN s.team_spread < 0 THEN 'favorite' WHEN s.team_spread > 0 THEN 'underdog'
             WHEN s.team_spread = 0 THEN 'pick' END AS betting_role,

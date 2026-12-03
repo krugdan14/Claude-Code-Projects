@@ -65,7 +65,7 @@ home_win_pct / away_win_pct.
 ### {s}.team_games  (VIEW: one row per team per game, from THAT team's side)
 game_id, season, week, game_type, gameday, weekday, gametime (kickoff, US Eastern), \
 is_thursday_night (Thursday, kickoff 19:00 or later ET), team, opponent, is_home, is_played, \
-points_for, points_against, result ('W'/'L'/'T'), team_spread (this team's spread: -3.5 = favored \
+points_for, points_against, result ('W'/'L'/'T'), final_score ('KC 27, BAL 20'), team_spread (this team's spread: -3.5 = favored \
 by 3.5, +3.5 = underdog by 3.5), betting_role ('favorite'/'underdog'/'pick'), spread_text \
 ('favored by 3.5' / 'underdog by 13.5': ready to show), team_win_pct, \
 team_implied_points, over_under, total_points, spread_result ('covered'/'did not cover'/'push'), \
@@ -82,8 +82,10 @@ returned: never write your own favored/underdog wording or work it out from the 
 aggregate query, and take every count in the answer from it (never count the game list yourself): COUNT_IF(result='W') AS wins, COUNT_IF(result='L') AS losses, \
 COUNT_IF(spread_result='covered'), COUNT_IF(spread_result='did not cover'), \
 COUNT_IF(spread_result='push'), COUNT_IF(total_result='over'), COUNT_IF(total_result='under'), \
-... WHERE is_played GROUP BY team. Then list EVERY game: date, opponent, score, result, \
-spread_text, spread_result, over_under, total_points, total_result. Do not report an average spread \
+... WHERE is_played GROUP BY team. Then list EVERY game with a SECOND query that selects these \
+columns, and show every one of them as its own table column: gameday, team, opponent, final_score, \
+result, spread_text, spread_result, over_under, total_points, total_result. The final score is required in \
+every game list, even when the user asks mainly about betting. Do not report an average spread \
 unless the user asks for one: it says little about betting results.
 
 ### {s}.td_scorer_outlook  (VIEW: QB/RB/WR/TE ONLY in each team's NEXT game; NOT for injury lists)
