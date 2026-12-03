@@ -95,6 +95,7 @@ class NFLAgent:
         self.llm_endpoint = llm_endpoint or LLM_ENDPOINT
         self.warehouse_id = warehouse_id or os.getenv("DATABRICKS_WAREHOUSE_ID") \
             or next(iter(self.w.warehouses.list())).id
+        self._team_codes: set[str] | None = None
 
     # ---------- tools ----------
     def run_sql(self, query: str) -> str:
@@ -119,7 +120,7 @@ class NFLAgent:
         cols = [c.name for c in resp.manifest.schema.columns]
         rows = (resp.result.data_array if resp.result else None) or []
         if not rows:
-            return "Query returned 0 rows."
+            return "Query returned 0 rows." + self._bad_team_codes(q)
         note = ""
         if top1:
             tied = [r for r in rows if r[-1] == rows[0][-1]]
@@ -135,6 +136,30 @@ class NFLAgent:
         if resp.manifest.truncated:
             out += f"\n(only first {MAX_ROWS} rows shown)"
         return out
+
+    def _bad_team_codes(self, q: str) -> str:
+        """A 0-row result from a wrong team code ('LAR', 'JAC') looks like a real answer. Flag it."""
+        # only values compared with a team-like column, so 'REG' or 'QB' are never flagged
+        codes = set()
+        for m in re.finditer(r"(?i)\b(?:\w*team\w*|opponent|favorite|underdog|winner)\s*"
+                             r"(=\s*'[A-Za-z]{2,3}'|in\s*\([^)]*\))", q):
+            codes |= {c.upper() for c in re.findall(r"'([A-Za-z]{2,3})'", m.group(1))}
+        if not codes:
+            return ""
+        if self._team_codes is None:
+            resp = self.w.statement_execution.execute_statement(
+                warehouse_id=self.warehouse_id, wait_timeout="30s",
+                statement=f"SELECT DISTINCT home_team FROM {CATALOG_SCHEMA}.games")
+            rows = (resp.result.data_array if resp.result else None) or []
+            self._team_codes = {r[0] for r in rows}
+            if not self._team_codes:
+                return ""
+        bad = sorted(codes - self._team_codes)
+        if not bad:
+            return ""
+        return (f"\nNOTE: {', '.join(repr(b) for b in bad)} is not a team code in this data, so this "
+                f"result is NOT an answer. Valid codes: {', '.join(sorted(self._team_codes))} "
+                "(Rams = LA, Chargers = LAC, Jaguars = JAX, Commanders = WAS). Fix the filter and re-run.")
 
     def describe_table(self, table: str) -> str:
         name = re.sub(r"[^a-z_]", "", table.split(".")[-1].lower())

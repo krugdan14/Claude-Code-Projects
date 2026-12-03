@@ -79,6 +79,16 @@ def check_value(col: str, val: str | None, answer: str, team_names: dict[str, li
     return False
 
 
+def team_context(answer: str, names: list[str]) -> str:
+    """The lines that mention any of a team's names, each with the two lines after it."""
+    lines = norm(answer).splitlines()
+    keep = set()
+    for i, line in enumerate(lines):
+        if any(re.search(rf"\b{re.escape(n.lower())}\b", line) for n in names):
+            keep.update(range(i, min(i + 3, len(lines))))
+    return "\n".join(lines[i] for i in sorted(keep))
+
+
 def golden_rows(w: WorkspaceClient, wh: str, sql: str) -> tuple[list[str], list[list]]:
     r = w.statement_execution.execute_statement(warehouse_id=wh, statement=sql, wait_timeout="50s")
     if not r.result:
@@ -110,10 +120,15 @@ def grade(case, expected, team_names, answer, steps, errors, secs) -> dict:
             misses.append("did not decline")
     else:
         cols, rows = expected
+        multi_team = len(rows) > 1 and cols and cols[0].startswith("team")
         for row in rows:
+            # With one row per team, each team's numbers must appear near that team's name
+            # (same line or the two after), so the right numbers for the wrong team don't pass.
+            names = team_names.get(row[0]) or next((v for v in team_names.values() if row[0] in v), [row[0]])
+            text = team_context(answer, names) if multi_team else answer
             for col, val in zip(cols, row):
-                if not col.startswith("_") and not check_value(col, val, answer, team_names):
-                    misses.append(f"{col}={val}")
+                if not col.startswith("_") and not check_value(col, val, text, team_names):
+                    misses.append(f"{col}={val}" + (f" (near {row[0]})" if multi_team else ""))
         ok = not misses
     return dict(id=case["id"], tier=case["tier"], q=case["q"], ok=ok, misses=misses,
                 answer=answer, queries=len(steps), sql_errors=errors, seconds=secs, steps=steps)

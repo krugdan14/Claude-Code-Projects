@@ -184,6 +184,24 @@ CASES = [
          golden=f"""SELECT CASE WHEN spread_line>0 THEN home_team ELSE away_team END AS team, ABS(spread_line) AS points
                     FROM {S}.games WHERE home_score IS NULL AND spread_line IS NOT NULL AND spread_line<>0
                       AND 'BUF' IN (home_team, away_team) ORDER BY gameday LIMIT 1"""),
+    dict(id="thursday_night_spread_la", tier=5,
+         q="What is the Los Angeles Rams' record and average point spread in Thursday night games since the 2024 season?",
+         # golden computed from raw games, independent of team_games. The spread is signed from the Rams'
+         # side; ABS of that average is compared (averaging ABS(spread) per game gives 3.9, which is wrong).
+         golden=f"""SELECT COUNT_IF(ps > pa) AS wins, COUNT_IF(ps < pa) AS losses, ROUND(ABS(AVG(sp)), 1) AS avg_spread
+                    FROM (SELECT IF(home_team='LA', home_score, away_score) AS ps, IF(home_team='LA', away_score, home_score) AS pa,
+                                 IF(home_team='LA', -spread_line, spread_line) AS sp
+                          FROM {S}.games WHERE 'LA' IN (home_team, away_team) AND season >= 2024
+                            AND weekday='Thursday' AND gametime >= '19:00' AND home_score IS NOT NULL)"""),
+    dict(id="thursday_night_compare_kc_la", tier=5,
+         q="Compare the results of the Los Angeles Rams and the Kansas City Chiefs for Thursday Night Football games "
+           "for the past 3 years (betting spreads, totals, final results).",
+         golden=f"""SELECT t.team_name AS team, COUNT_IF(ps > pa) AS wins, COUNT_IF(ps < pa) AS losses
+                    FROM (SELECT tm, IF(home_team=tm, home_score, away_score) AS ps, IF(home_team=tm, away_score, home_score) AS pa
+                          FROM {S}.games CROSS JOIN (SELECT explode(array('KC','LA')) AS tm)
+                          WHERE tm IN (home_team, away_team) AND season BETWEEN 2024 AND 2026
+                            AND weekday='Thursday' AND gametime >= '19:00' AND home_score IS NOT NULL) x
+                    JOIN {S}.teams t ON t.team_abbr = x.tm GROUP BY t.team_name"""),
     dict(id="next_game_td_scorer_det", tier=5,
          q="Who is most likely to score a touchdown in the Detroit Lions' next game?",
          # checks that the agent reads the outlook view rather than inventing its own method

@@ -152,6 +152,42 @@ SELECT game_id, season, week, game_type, gameday, gametime, home_team, away_team
             WHEN (spread_line > 0) = (home_score > away_score) THEN 'W' ELSE 'L' END AS favorite_result
 FROM base
 ;;
+CREATE OR REPLACE VIEW {s}.team_games
+COMMENT 'One row per team per game, from that team''s side: opponent, home/away, result, points, the team''s own spread (negative = favored), win probability, cover result and over/under result. Use for any per-team betting or results summary.'
+AS
+WITH sides AS (
+  SELECT o.*, o.home_team AS team, o.away_team AS opponent, true AS is_home,
+         o.home_score AS points_for, o.away_score AS points_against,
+         o.home_spread AS team_spread, o.home_win_pct AS team_win_pct, o.home_implied_points AS team_implied_points
+  FROM {s}.game_odds o
+  UNION ALL
+  SELECT o.*, o.away_team, o.home_team, false, o.away_score, o.home_score,
+         o.away_spread, o.away_win_pct, o.away_implied_points
+  FROM {s}.game_odds o
+)
+SELECT s.game_id, s.season, s.week, s.game_type, s.gameday, g.weekday,
+       s.gametime,  -- kickoff, US Eastern, 'HH:MM'
+       (g.weekday = 'Thursday' AND s.gametime >= '19:00') AS is_thursday_night,
+       s.team, s.opponent, s.is_home, s.is_played, s.points_for, s.points_against,
+       CASE WHEN NOT s.is_played THEN NULL WHEN s.points_for > s.points_against THEN 'W'
+            WHEN s.points_for < s.points_against THEN 'L' ELSE 'T' END AS result,
+       s.team_spread,  -- sportsbook style from this team's side: -3.5 = favored by 3.5, +3.5 = underdog
+       CASE WHEN s.team_spread < 0 THEN 'favorite' WHEN s.team_spread > 0 THEN 'underdog'
+            WHEN s.team_spread = 0 THEN 'pick' END AS betting_role,
+       CASE WHEN s.team_spread < 0 THEN concat('favored by ', format_number(-s.team_spread, 1))
+            WHEN s.team_spread > 0 THEN concat('underdog by ', format_number(s.team_spread, 1))
+            WHEN s.team_spread = 0 THEN 'pick''em' END AS spread_text,
+       s.team_win_pct, s.team_implied_points, s.over_under,
+       s.points_for + s.points_against AS total_points,
+       CASE WHEN NOT s.is_played OR s.team_spread IS NULL THEN NULL
+            WHEN s.points_for + s.team_spread > s.points_against THEN 'covered'
+            WHEN s.points_for + s.team_spread < s.points_against THEN 'did not cover'
+            ELSE 'push' END AS spread_result,
+       CASE WHEN NOT s.is_played OR s.over_under IS NULL THEN NULL
+            WHEN s.points_for + s.points_against > s.over_under THEN 'over'
+            WHEN s.points_for + s.points_against < s.over_under THEN 'under' ELSE 'push' END AS total_result
+FROM sides s JOIN {s}.games g USING (game_id)
+;;
 CREATE OR REPLACE VIEW {s}.injury_status
 COMMENT 'Latest official injury report entry per player for the current season.'
 AS

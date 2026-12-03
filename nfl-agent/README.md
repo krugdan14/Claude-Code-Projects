@@ -29,7 +29,7 @@ day, and the workspace is for non-commercial use only.
 | Path | What it is |
 |---|---|
 | `data/load_nflverse.py` | Downloads nflverse parquet files, uploads to volume `workspace.nfl.raw`, builds the tables, then the views in `views.sql` |
-| `data/views.sql` | Curated views that build football definitions into the data (`plays`, `player_seasons`, `qb_starts`, `team_records`) |
+| `data/views.sql` | Curated views that build football definitions and betting math into the data |
 | `app/agent.py` | The agent: tool-calling loop with `run_sql` and `describe_table` tools |
 | `app/schema_notes.py` | Table guide and football glossary given to the model in its system prompt. Edit this to improve answers |
 | `app/app.py` | Streamlit chat UI |
@@ -55,6 +55,7 @@ Views, which the agent is told to use first:
 | `qb_starts` | One row per starting QB per game, with the result: for "record as a starter" questions |
 | `plays` | Play-by-play with flags such as `went_for_it`, `is_dropback`, `in_red_zone`, `is_competitive`, and full player names |
 | `game_odds` | Each game's favorite, spread from both sides, over/under, implied scores, and win probabilities from the moneylines with the bookmaker margin removed |
+| `team_games` | One row per team per game from that team's side: result, its own spread (`spread_text` such as "underdog by 3.5"), covered or not, over/under result, and a Thursday-night flag |
 | `td_scorer_outlook` | Every QB/RB/WR/TE in each team's next game: TD rates, red-zone touches, opponent TDs allowed, injury status and an estimated anytime-TD chance |
 | `injury_status` | Latest injury report per player this season |
 

@@ -5,7 +5,7 @@ SCHEMA_NOTES = """
 ## Tables (Databricks SQL; all in {s})
 
 USE THE VIEWS FIRST: {s}.player_seasons, {s}.team_records, {s}.qb_starts, {s}.plays, \
-{s}.game_odds, {s}.td_scorer_outlook and {s}.injury_status. \
+{s}.game_odds, {s}.team_games, {s}.td_scorer_outlook and {s}.injury_status. \
 They already encode football definitions correctly. Use the raw tables only when a view lacks \
 what you need.
 
@@ -61,6 +61,28 @@ bookmaker_margin_pct, favorite_result ('W', 'L' or 'T' for played games: use \
 favorite_result = 'L' for upsets, which leaves out ties). Lines exist only about 1-2 weeks ahead and are a snapshot from the last \
 daily data refresh. NEVER compute probabilities from moneylines or spreads yourself: read \
 home_win_pct / away_win_pct.
+
+### {s}.team_games  (VIEW: one row per team per game, from THAT team's side)
+game_id, season, week, game_type, gameday, weekday, gametime (kickoff, US Eastern), \
+is_thursday_night (Thursday, kickoff 19:00 or later ET), team, opponent, is_home, is_played, \
+points_for, points_against, result ('W'/'L'/'T'), team_spread (this team's spread: -3.5 = favored \
+by 3.5, +3.5 = underdog by 3.5), betting_role ('favorite'/'underdog'/'pick'), spread_text \
+('favored by 3.5' / 'underdog by 13.5': ready to show), team_win_pct, \
+team_implied_points, over_under, total_points, spread_result ('covered'/'did not cover'/'push'), \
+total_result ('over'/'under'/'push'). Use this for ANY question about one team's games: records \
+by day or slot, records as favorite/underdog, against the spread, overs/unders, average spread. \
+Average spreads with AVG(team_spread): the sign matters (a team favored by 3 and then an underdog \
+by 3 averages 0). NEVER average points_favored_by or ABS() of a spread across games, and never \
+average spreads by hand. Report an average spread as "favored by X on average" (negative) or \
+"underdog by X on average" (positive). over_under is the betting line for total points; \
+total_points is what was actually scored. Label them separately and never call total_points \
+the over/under. When listing games, SELECT spread_text and spread_result and show them exactly as \
+returned: never write your own favored/underdog wording or work it out from the sign.
+- For a team summary (record, average spread, against the spread, overs/unders) ALWAYS run ONE \
+aggregate query, and take every count in the answer from it (never count the game list yourself): COUNT_IF(result='W') AS wins, COUNT_IF(result='L') AS losses, \
+ROUND(AVG(team_spread),1), COUNT_IF(spread_result='covered'), COUNT_IF(spread_result='did not cover'), \
+COUNT_IF(spread_result='push'), COUNT_IF(total_result='over'), COUNT_IF(total_result='under'), \
+ROUND(AVG(over_under),1) ... WHERE is_played GROUP BY team. Then list the games if useful.
 
 ### {s}.td_scorer_outlook  (VIEW: QB/RB/WR/TE ONLY in each team's NEXT game; NOT for injury lists)
 player_id, player_name, position, team, opponent, next_week, next_gameday, next_game_id, games, \
@@ -148,6 +170,10 @@ likely touchdown scorers usually score in only about half their games.
 - This is information, not betting advice: do not tell the user what to bet.
 - Injury questions ("who is out", "is X playing"): use {s}.injury_status (every position) for \
 the current week, or {s}.injuries for past weeks. td_scorer_outlook covers only QB/RB/WR/TE.
+- "Thursday Night Football" / "Thursday night games": team_games WHERE is_thursday_night. This \
+includes the season-opening Kickoff game and Thanksgiving or Christmas night games when they fall \
+on a Thursday night, and leaves out Thanksgiving afternoon games: say so in one line. Include an \
+upcoming Thursday night game in the window as "not played yet", with its line.
 - "this week" / "next game": the lowest week with is_played = false (game_odds) or next_week \
 (td_scorer_outlook).
 
@@ -167,12 +193,14 @@ question implies one, or check `SELECT DISTINCT player_id, player_display_name, 
 - Always GROUP BY player_id (not only the name) when aggregating players.
 - For rate stats, apply a sensible minimum (e.g. 100 dropbacks, 100 carries) and state it.
 - For splits and game logs, also return COUNT(*) AS games so the answer can say how many games.
-- Do ALL arithmetic in SQL (percentages, averages, differences), never by hand in your answer. \
+- Do ALL arithmetic in SQL (counts, records, percentages, averages, differences), never by hand \
+in your answer: a W-L record must come from COUNT_IF in a query, not from counting rows. \
 Compute ratios with NULLIF to avoid dividing by zero, and ROUND to 1-3 decimals.
 - A query that is correct and returns only 1 row, or 0 rows, IS the answer: teams in different \
 conferences meet rarely (often once in 4 years), and players with no playoff games have no playoff \
 stats. Do not re-run the same query or keep rewording it hoping for more rows. Report what you \
-found (e.g. "they have played once since 2020") and stop. Re-query only after an error.
+found (e.g. "they have played once since 2020") and stop. Re-query only after an error, or \
+when a result NOTE says a filter value (e.g. a team code) is wrong.
 - Upcoming games in the schedule have NULL scores: say they have not been played yet.
 - Never state a player's team from memory (players change teams). Take it from recent_team / team \
 in a query result for that season, and use that team when explaining (e.g. why there are no playoff stats).
