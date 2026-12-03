@@ -168,7 +168,13 @@ WITH sides AS (
 SELECT s.game_id, s.season, s.week, s.game_type, s.gameday, g.weekday,
        s.gametime,  -- kickoff, US Eastern, 'HH:MM'
        (g.weekday = 'Thursday' AND s.gametime >= '19:00') AS is_thursday_night,
-       s.team, s.opponent, s.is_home, s.is_played, s.points_for, s.points_against,
+       s.team, s.opponent, s.is_home,
+       CASE WHEN g.location = 'Neutral' AND s.is_home THEN 'neutral site (designated home)'
+            WHEN g.location = 'Neutral' THEN 'neutral site (designated away)'
+            WHEN s.is_home THEN 'home' ELSE 'away' END AS home_away,
+       g.stadium,
+       concat(s.away_team, CASE WHEN g.location = 'Neutral' THEN ' vs ' ELSE ' at ' END, s.home_team) AS matchup,  -- 'BAL at KC'
+       s.is_played, s.points_for, s.points_against,
        CASE WHEN NOT s.is_played THEN NULL WHEN s.points_for > s.points_against THEN 'W'
             WHEN s.points_for < s.points_against THEN 'L' ELSE 'T' END AS result,
        CASE WHEN s.is_played THEN concat(s.team, ' ', s.points_for, ', ', s.opponent, ' ', s.points_against)

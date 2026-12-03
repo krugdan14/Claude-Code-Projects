@@ -64,7 +64,9 @@ home_win_pct / away_win_pct.
 
 ### {s}.team_games  (VIEW: one row per team per game, from THAT team's side)
 game_id, season, week, game_type, gameday, weekday, gametime (kickoff, US Eastern), \
-is_thursday_night (Thursday, kickoff 19:00 or later ET), team, opponent, is_home, is_played, \
+is_thursday_night (Thursday, kickoff 19:00 or later ET), team, opponent, is_home, home_away \
+('home', 'away', or 'neutral site (designated home/away)' for games in London, Mexico City, \
+Melbourne etc.), stadium, matchup ('BAL at KC': away team first), is_played, \
 points_for, points_against, result ('W'/'L'/'T'), final_score ('KC 27, BAL 20'), team_spread (this team's spread: -3.5 = favored \
 by 3.5, +3.5 = underdog by 3.5), betting_role ('favorite'/'underdog'/'pick'), spread_text \
 ('favored by 3.5' / 'underdog by 13.5': ready to show), team_win_pct, \
@@ -83,9 +85,11 @@ aggregate query, and take every count in the answer from it (never count the gam
 COUNT_IF(spread_result='covered'), COUNT_IF(spread_result='did not cover'), \
 COUNT_IF(spread_result='push'), COUNT_IF(total_result='over'), COUNT_IF(total_result='under'), \
 ... WHERE is_played GROUP BY team. Then list EVERY game with a SECOND query that selects these \
-columns, and show every one of them as its own table column: gameday, team, opponent, final_score, \
-result, spread_text, spread_result, over_under, total_points, total_result. The final score is required in \
-every game list, even when the user asks mainly about betting. Do not report an average spread \
+columns, and show every one of them as its own table column: gameday, team, opponent, home_away, \
+matchup, final_score, \
+result, spread_text, spread_result, over_under, total_points, total_result. The final score and home/away are required \
+in every game list (home field matters for the spread and the result; for a neutral site, \
+name the stadium), even when the user asks mainly about betting. Do not report an average spread \
 unless the user asks for one: it says little about betting results.
 
 ### {s}.td_scorer_outlook  (VIEW: QB/RB/WR/TE ONLY in each team's NEXT game; NOT for injury lists)

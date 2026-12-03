@@ -55,7 +55,7 @@ Views, which the agent is told to use first:
 | `qb_starts` | One row per starting QB per game, with the result: for "record as a starter" questions |
 | `plays` | Play-by-play with flags such as `went_for_it`, `is_dropback`, `in_red_zone`, `is_competitive`, and full player names |
 | `game_odds` | Each game's favorite, spread from both sides, over/under, implied scores, and win probabilities from the moneylines with the bookmaker margin removed |
-| `team_games` | One row per team per game from that team's side: result, its own spread (`spread_text` such as "underdog by 3.5"), covered or not, the total line and whether the game went over or under, and a Thursday-night flag |
+| `team_games` | One row per team per game from that team's side: home or away (and the stadium for neutral sites), final score, result, its own spread (`spread_text` such as "underdog by 3.5"), covered or not, the total line and whether the game went over or under, and a Thursday-night flag |
 | `td_scorer_outlook` | Every QB/RB/WR/TE in each team's next game: TD rates, red-zone touches, opponent TDs allowed, injury status and an estimated anytime-TD chance |
 | `injury_status` | Latest injury report per player this season |
 
