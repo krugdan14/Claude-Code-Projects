@@ -169,4 +169,32 @@ CASES = [
                       SELECT home_qb_id qb FROM {S}.games WHERE season=2025 AND game_type='REG' AND home_score IS NOT NULL
                       UNION SELECT away_qb_id FROM {S}.games WHERE season=2025 AND game_type='REG' AND home_score IS NOT NULL) g
                     JOIN {S}.players p ON g.qb=p.gsis_id ORDER BY p.birth_date ASC LIMIT 1"""),
+
+    # ---- Tier 5: upcoming games (references recompute each week from the raw games table) ----
+    dict(id="next_game_win_prob_kc", tier=5,
+         q="Which team is more likely to win the Kansas City Chiefs' next game, and what is their win probability?",
+         golden=f"""WITH g AS (SELECT * FROM {S}.games WHERE home_score IS NULL AND home_moneyline IS NOT NULL
+                                AND 'KC' IN (home_team, away_team) ORDER BY gameday LIMIT 1),
+                    p AS (SELECT *, CASE WHEN home_moneyline<0 THEN -home_moneyline/(-home_moneyline+100.0) ELSE 100.0/(home_moneyline+100.0) END h,
+                                    CASE WHEN away_moneyline<0 THEN -away_moneyline/(-away_moneyline+100.0) ELSE 100.0/(away_moneyline+100.0) END a FROM g)
+                    SELECT CASE WHEN h>a THEN home_team ELSE away_team END AS team,
+                           ROUND(100*GREATEST(h,a)/(h+a),1) AS win_pct FROM p"""),
+    dict(id="next_game_spread_buf", tier=5,
+         q="Who is favored in the Buffalo Bills' next game, and by how many points?",
+         golden=f"""SELECT CASE WHEN spread_line>0 THEN home_team ELSE away_team END AS team, ABS(spread_line) AS points
+                    FROM {S}.games WHERE home_score IS NULL AND spread_line IS NOT NULL AND spread_line<>0
+                      AND 'BUF' IN (home_team, away_team) ORDER BY gameday LIMIT 1"""),
+    dict(id="next_game_td_scorer_det", tier=5,
+         q="Who is most likely to score a touchdown in the Detroit Lions' next game?",
+         # checks that the agent reads the outlook view rather than inventing its own method
+         golden=f"""SELECT o.player_name AS name FROM {S}.td_scorer_outlook o
+                    JOIN (SELECT next_game_id FROM {S}.td_scorer_outlook WHERE team='DET' LIMIT 1) g USING (next_game_id)
+                    ORDER BY est_anytime_td_pct DESC LIMIT 1"""),
+    dict(id="next_game_out_kc", tier=5,
+         q="Which Kansas City Chiefs players are listed as Out for their next game?",
+         golden=f"""SELECT i.full_name AS name FROM {S}.injuries i
+                    WHERE i.team='KC' AND i.report_status='Out' AND i.season=(SELECT MAX(season) FROM {S}.games WHERE home_score IS NOT NULL)
+                      AND i.week=(SELECT MIN(week) FROM {S}.games WHERE home_score IS NULL AND 'KC' IN (home_team, away_team)
+                                    AND season=(SELECT MAX(season) FROM {S}.games WHERE home_score IS NOT NULL))
+                    ORDER BY name LIMIT 5"""),
 ]

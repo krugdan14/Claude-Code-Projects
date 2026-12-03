@@ -37,12 +37,14 @@ day, and the workspace is for non-commercial use only.
 | `app/ask.py` | Ask one question from your terminal, without the app |
 | `evals/cases.py` | Test questions, each with a reference SQL query that computes the right answer |
 | `evals/run_evals.py` | Runs the agent on every test question, grades the answers, writes a report to `evals/results/` |
+| `evals/calibration/fit_td_model.py` | Fits the anytime-touchdown estimate on one season and checks its calibration on the next |
 
 ## Data (`workspace.nfl`)
 
 Tables: `games`, `player_week_stats`, `player_season_stats`, `player_postseason_stats`,
 `team_week_stats`, `team_season_stats`, `rosters`, `players` and `teams` cover 1999 to now.
-`play_by_play` covers 2016 to now.
+`play_by_play`, `injuries` (weekly injury reports) and `snap_counts` cover 2016 to now;
+`depth_charts` holds the current season.
 
 Views, which the agent is told to use first:
 
@@ -52,6 +54,16 @@ Views, which the agent is told to use first:
 | `team_records` | Wins, losses and points per team per season, regular season or playoffs |
 | `qb_starts` | One row per starting QB per game, with the result: for "record as a starter" questions |
 | `plays` | Play-by-play with flags such as `went_for_it`, `is_dropback`, `in_red_zone`, `is_competitive`, and full player names |
+| `game_odds` | Each game's favorite, spread from both sides, over/under, implied scores, and win probabilities from the moneylines with the bookmaker margin removed |
+| `td_scorer_outlook` | Every QB/RB/WR/TE in each team's next game: TD rates, red-zone touches, opponent TDs allowed, injury status and an estimated anytime-TD chance |
+| `injury_status` | Latest injury report per player this season |
+
+**Anytime-TD estimate:** expected TDs = 0.06 + 0.8 × the player's season TD rate, pulled toward
+the position average; chance = 1 − e^(−expected), discounted for Out/Doubtful/Questionable.
+Fitted on 2024 and checked on 2025, where it was calibrated within about 2–3 points up to 50%.
+Recent form and opponent defense did not improve the fit, so they're context only. Touchdowns
+are very random: the estimate beats a flat 19% guess by only about 7% (Brier score), so treat
+it as a rough guide. Betting favorites won about 2 of 3 regular-season games in 2016–2025.
 
 When the agent gets a football term wrong, add a flag or column to a view in `data/views.sql`
 (then run the loader with `--views-only`), or a line to the glossary in `app/schema_notes.py`.
@@ -65,7 +77,10 @@ The CLI is installed at `~/.local/bin/databricks`. Put it on your PATH first:
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Refresh the current season's data (run it weekly during the season):
+A Databricks job, `nfl-data-daily-refresh`, re-downloads the current season (scores, stats,
+betting lines, injuries, depth charts) and rebuilds the tables and views every day at 10:00 UTC.
+It runs this same loader from `/Workspace/Users/<you>/nfl-data-refresh/`; after changing
+`load_nflverse.py` or `views.sql`, upload both files there again. To refresh by hand:
 
 ```bash
 .venv/bin/python nfl-agent/data/load_nflverse.py --refresh

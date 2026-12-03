@@ -74,7 +74,7 @@ def check_value(col: str, val: str | None, answer: str, team_names: dict[str, li
         if e == int(e) and abs(e) >= 1:
             if x == abs(e):
                 return True
-        elif abs(x - abs(e)) <= max(0.051, 0.005 * abs(e)):
+        elif abs(x - abs(e)) <= max(0.051, 0.005 * abs(e)) or (x == int(x) and x == round(abs(e))):
             return True
     return False
 

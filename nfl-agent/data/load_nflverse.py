@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import os
 import pathlib
+import tempfile
 import sys
 import time
 
@@ -29,7 +31,10 @@ CATALOG = "workspace"
 SCHEMA = "nfl"
 VOLUME = "raw"
 BASE = "https://github.com/nflverse/nflverse-data/releases/download"
-CACHE = pathlib.Path(__file__).resolve().parent / ".cache"
+# Inside a Databricks job the script signs in as the job and caches downloads in a temp folder.
+IN_DATABRICKS = "DATABRICKS_RUNTIME_VERSION" in os.environ
+CACHE = (pathlib.Path(tempfile.gettempdir()) / "nflverse-cache" if IN_DATABRICKS
+         else pathlib.Path(__file__).resolve().parent / ".cache")  # noqa: local runs only
 
 THIS_SEASON = dt.date.today().year if dt.date.today().month >= 9 else dt.date.today().year - 1
 ALL_YEARS = range(1999, THIS_SEASON + 1)
@@ -82,6 +87,21 @@ DATASETS: dict[str, tuple[str, list[str], str]] = {
         ["teams_colors_logos.parquet"],
         "Team abbreviations, full names, conference, division, colors and logos.",
     ),
+    "injuries": (
+        "injuries",
+        [f"injuries_{y}.parquet" for y in PBP_YEARS],
+        "Weekly official injury reports: practice status and game status (Out, Doubtful, Questionable).",
+    ),
+    "depth_charts": (
+        "depth_charts",
+        [f"depth_charts_{THIS_SEASON}.parquet"],  # the file format changed in 2025; current season only
+        "Current-season team depth charts by position (who starts, who backs up).",
+    ),
+    "snap_counts": (
+        "snap_counts",
+        [f"snap_counts_{y}.parquet" for y in PBP_YEARS],
+        "Offensive, defensive and special-teams snaps and snap share per player per game.",
+    ),
     "play_by_play": (
         "pbp",
         [f"play_by_play_{y}.parquet" for y in PBP_YEARS],
@@ -104,7 +124,7 @@ def download(tag: str, name: str, refresh: bool) -> pathlib.Path | None:
     return dest
 
 
-def run_sql(w: WorkspaceClient, warehouse_id: str, sql: str) -> None:
+def run_sql(w: WorkspaceClient, warehouse_id: str, sql: str) -> list[list]:
     resp = w.statement_execution.execute_statement(
         warehouse_id=warehouse_id, statement=sql, wait_timeout="50s"
     )
@@ -113,6 +133,43 @@ def run_sql(w: WorkspaceClient, warehouse_id: str, sql: str) -> None:
         resp = w.statement_execution.get_statement(resp.statement_id)
     if resp.status.state != StatementState.SUCCEEDED:
         raise RuntimeError(f"SQL failed: {resp.status.error.message if resp.status.error else resp.status}\n{sql}")
+    return (resp.result.data_array if resp.result else None) or []
+
+
+def rescued_select(w: WorkspaceClient, warehouse_id: str, table: str) -> str:
+    """Some nflverse columns change type between seasons (e.g. season INT vs DOUBLE). read_files
+    then leaves those rows NULL and parks the value in _rescued_data. Return a SELECT list that
+    folds such values back into their columns (and drops _rescued_data)."""
+    fq = f"{CATALOG}.{SCHEMA}.{table}"
+    keys = {r[0] for r in run_sql(w, warehouse_id, f"""
+        SELECT DISTINCT k FROM (SELECT explode(json_object_keys(_rescued_data)) AS k
+                                FROM {fq} WHERE _rescued_data IS NOT NULL)
+        WHERE k <> '_file_path'""")}
+    cols = run_sql(w, warehouse_id, f"""
+        SELECT column_name, full_data_type FROM {CATALOG}.information_schema.columns
+        WHERE table_schema = '{SCHEMA}' AND table_name = '{table}' ORDER BY ordinal_position""")
+    folded = [c for c, _ in cols if c in keys]
+    if folded:
+        print(f"    folded mismatched types back into: {', '.join(folded)}")
+    return ", ".join(
+        f"COALESCE(`{c}`, TRY_CAST(get_json_object(_rescued_data, '$.{c}') AS {t})) AS `{c}`"
+        if c in keys else f"`{c}`"
+        for c, t in cols if c != "_rescued_data")
+
+
+def build_table(w: WorkspaceClient, warehouse_id: str, table: str, vol_dir: str, comment: str) -> None:
+    """Build in a staging table, then swap it in with one atomic CREATE OR REPLACE, so the app
+    never sees a half-built table during the daily refresh."""
+    staging = f"{table}__staging"
+    fq, fq_staging = f"{CATALOG}.{SCHEMA}.{table}", f"{CATALOG}.{SCHEMA}.{staging}"
+    run_sql(w, warehouse_id, f"""
+        CREATE OR REPLACE TABLE {fq_staging}
+        AS SELECT * FROM read_files('{vol_dir}/', format => 'parquet', mergeSchema => true)""")
+    select = rescued_select(w, warehouse_id, staging)
+    run_sql(w, warehouse_id, f"""
+        CREATE OR REPLACE TABLE {fq} COMMENT '{comment.replace("'", "")}'
+        AS SELECT {select} FROM {fq_staging}""")
+    run_sql(w, warehouse_id, f"DROP TABLE IF EXISTS {fq_staging}")
 
 
 def main() -> None:
@@ -120,11 +177,13 @@ def main() -> None:
     p.add_argument("--only", nargs="*", help="table names to load")
     p.add_argument("--skip-download", action="store_true")
     p.add_argument("--views-only", action="store_true", help="only rebuild the views")
+    p.add_argument("--views-sql", default=None,
+                   help="path to views.sql (default: next to this script)")
     p.add_argument("--refresh", action="store_true",
                    help="re-download and re-upload the current season's files")
-    args = p.parse_args()
+    args, _ = p.parse_known_args()  # a Databricks job may pass extra arguments
 
-    w = WorkspaceClient(profile=PROFILE)
+    w = WorkspaceClient() if IN_DATABRICKS else WorkspaceClient(profile=PROFILE)
     warehouse_id = next(iter(w.warehouses.list())).id
     print(f"Warehouse {warehouse_id}")
 
@@ -154,19 +213,21 @@ def main() -> None:
                 with path.open("rb") as f:
                     w.files.upload(f"{vol_dir}/{name}", f, overwrite=True)
                 print(f"    uploaded {name}")
-        run_sql(w, warehouse_id, f"""
-            CREATE OR REPLACE TABLE {CATALOG}.{SCHEMA}.{table}
-            COMMENT '{comment.replace("'", "")}'
-            AS SELECT * FROM read_files('{vol_dir}/', format => 'parquet',
-                                        mergeSchema => true)
-        """)
+        build_table(w, warehouse_id, table, vol_dir, comment)
         print(f"    table {CATALOG}.{SCHEMA}.{table} ready")
 
-    create_views(w, warehouse_id)
+    create_views(w, warehouse_id, args.views_sql)
 
 
-def create_views(w: WorkspaceClient, warehouse_id: str) -> None:
-    sql = (pathlib.Path(__file__).resolve().parent / "views.sql").read_text()
+def script_dir() -> pathlib.Path:
+    try:
+        return pathlib.Path(__file__).resolve().parent
+    except NameError:  # Databricks runs job scripts via exec(), without __file__
+        return pathlib.Path(sys.argv[0]).resolve().parent
+
+
+def create_views(w: WorkspaceClient, warehouse_id: str, views_sql: str | None = None) -> None:
+    sql = pathlib.Path(views_sql or script_dir() / "views.sql").read_text()
     for stmt in sql.split(";;"):
         if stmt.strip():
             run_sql(w, warehouse_id, stmt.format(s=f"{CATALOG}.{SCHEMA}"))
@@ -175,4 +236,4 @@ def create_views(w: WorkspaceClient, warehouse_id: str) -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

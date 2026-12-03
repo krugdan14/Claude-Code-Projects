@@ -46,7 +46,7 @@ FROM sides
 CREATE OR REPLACE VIEW {s}.player_seasons
 COMMENT 'Regular-season stats per player per season (1999-present) with draft info and age. Exactly one row per player per season.'
 AS
-SELECT s.* EXCEPT (_rescued_data, recent_team),
+SELECT s.* EXCEPT (recent_team),
        s.recent_team AS team,
        p.draft_year, p.draft_round, p.draft_pick, p.draft_team,
        p.draft_year IS NULL AS undrafted,
@@ -112,3 +112,137 @@ LEFT JOIN {s}.players qb ON pbp.pbp_qb_id = qb.gsis_id
 LEFT JOIN {s}.players rb ON pbp.rusher_player_id = rb.gsis_id
 LEFT JOIN {s}.players wr ON pbp.receiver_player_id = wr.gsis_id
 LEFT JOIN {s}.players kk ON pbp.kicker_player_id = kk.gsis_id
+;;
+CREATE OR REPLACE VIEW {s}.game_odds
+COMMENT 'Betting lines per game with the favorite, spread from each side, win probabilities with the bookmaker margin removed, and implied team scores. Lines are a snapshot from the last data refresh.'
+AS
+WITH base AS (
+  SELECT g.*,
+    CASE WHEN home_moneyline < 0 THEN -home_moneyline / (-home_moneyline + 100.0)
+         ELSE 100.0 / (home_moneyline + 100.0) END AS home_raw,
+    CASE WHEN away_moneyline < 0 THEN -away_moneyline / (-away_moneyline + 100.0)
+         ELSE 100.0 / (away_moneyline + 100.0) END AS away_raw
+  FROM {s}.games g
+  WHERE spread_line IS NOT NULL OR home_moneyline IS NOT NULL
+)
+SELECT game_id, season, week, game_type, gameday, gametime, home_team, away_team,
+       home_score IS NOT NULL AS is_played, home_score, away_score,
+       -- nflverse convention: spread_line > 0 means the HOME team is favored by that many points
+       CASE WHEN spread_line > 0 THEN home_team WHEN spread_line < 0 THEN away_team
+            WHEN home_moneyline < away_moneyline THEN home_team
+            WHEN away_moneyline < home_moneyline THEN away_team END AS favorite,
+       CASE WHEN spread_line > 0 THEN away_team WHEN spread_line < 0 THEN home_team
+            WHEN home_moneyline < away_moneyline THEN away_team
+            WHEN away_moneyline < home_moneyline THEN home_team END AS underdog,
+       ABS(spread_line) AS points_favored_by,
+       -spread_line AS home_spread,  -- sportsbook style: negative = favored (e.g. -3.5)
+       spread_line AS away_spread,
+       total_line AS over_under,
+       ROUND((total_line + spread_line) / 2, 1) AS home_implied_points,
+       ROUND((total_line - spread_line) / 2, 1) AS away_implied_points,
+       home_moneyline, away_moneyline,
+       ROUND(100 * home_raw / (home_raw + away_raw), 1) AS home_win_pct,
+       ROUND(100 * away_raw / (home_raw + away_raw), 1) AS away_win_pct,
+       ROUND(100 * (home_raw + away_raw - 1), 1) AS bookmaker_margin_pct,
+       CASE WHEN home_score IS NULL THEN NULL
+            WHEN home_score > away_score THEN home_team
+            WHEN away_score > home_score THEN away_team ELSE 'TIE' END AS winner,
+       CASE WHEN home_score IS NULL OR spread_line IS NULL OR spread_line = 0 THEN NULL
+            WHEN home_score = away_score THEN 'T'
+            WHEN (spread_line > 0) = (home_score > away_score) THEN 'W' ELSE 'L' END AS favorite_result
+FROM base
+;;
+CREATE OR REPLACE VIEW {s}.injury_status
+COMMENT 'Latest official injury report entry per player for the current season.'
+AS
+WITH cur AS (SELECT MAX(season) AS cur_season FROM {s}.injuries)
+SELECT gsis_id AS player_id, MAX_BY(full_name, week) AS player_name, MAX_BY(team, week) AS team,
+       MAX_BY(position, week) AS position, CAST(MAX(week) AS INT) AS report_week,
+       MAX_BY(report_status, week) AS game_status,          -- Out, Doubtful, Questionable, or NULL
+       MAX_BY(practice_status, week) AS practice_status,
+       MAX_BY(report_primary_injury, week) AS injury,
+       CAST(MAX(season) AS INT) AS season
+FROM {s}.injuries, cur
+WHERE injuries.season = cur.cur_season AND gsis_id IS NOT NULL
+GROUP BY gsis_id
+;;
+CREATE OR REPLACE VIEW {s}.td_scorer_outlook
+COMMENT 'Anytime-touchdown outlook for every QB/RB/WR/TE in each team''s next game: season and recent TD rates, red-zone usage, opponent TDs allowed to the position, injury status, and a simple estimated probability.'
+AS
+WITH cur AS (SELECT MAX(season) AS cur_season FROM {s}.player_week_stats),
+sides AS (
+  SELECT game_id, season, week, gameday, home_team AS team, away_team AS opponent, home_score FROM {s}.games
+  UNION ALL
+  SELECT game_id, season, week, gameday, away_team, home_team, home_score FROM {s}.games
+),
+next_game AS (
+  SELECT * FROM (
+    SELECT s.*, ROW_NUMBER() OVER (PARTITION BY team ORDER BY week) AS rn
+    FROM sides s, cur WHERE s.season = cur.cur_season AND s.home_score IS NULL)
+  WHERE rn = 1
+),
+pw AS (
+  SELECT p.*, rushing_tds + receiving_tds AS tds,
+         ROW_NUMBER() OVER (PARTITION BY player_id ORDER BY week DESC) AS recency
+  FROM {s}.player_week_stats p, cur
+  WHERE p.season = cur.cur_season AND p.season_type = 'REG' AND p.position IN ('QB', 'RB', 'WR', 'TE')
+),
+player AS (
+  SELECT player_id, MAX_BY(player_display_name, week) AS player_name, MAX_BY(position, week) AS position,
+         MAX_BY(team, week) AS team, COUNT(*) AS games, SUM(tds) AS season_tds,
+         SUM(CASE WHEN recency <= 4 THEN tds END) AS last4_tds,
+         COUNT(CASE WHEN recency <= 4 THEN 1 END) AS last4_games,
+         MAX(week) AS last_played_week,
+         SUM(carries) AS carries, SUM(targets) AS targets
+  FROM pw GROUP BY player_id
+),
+rz AS (
+  SELECT id AS player_id, COUNT(*) AS red_zone_touches FROM (
+    SELECT rusher_id AS id FROM {s}.plays, cur WHERE plays.season = cur.cur_season AND season_type = 'REG' AND in_red_zone AND play_type = 'run'
+    UNION ALL
+    SELECT receiver_id FROM {s}.plays, cur WHERE plays.season = cur.cur_season AND season_type = 'REG' AND in_red_zone AND play_type = 'pass' AND receiver_id IS NOT NULL
+  ) GROUP BY id
+),
+allowed AS (  -- TDs a defense allows to each position, per game
+  SELECT opponent_team AS defense, position, SUM(tds) / COUNT(DISTINCT game_id) AS allowed_per_game
+  FROM pw GROUP BY opponent_team, position
+),
+league AS (   -- league-average TDs per team-game by position
+  SELECT position, SUM(tds) / COUNT(DISTINCT game_id, team) AS league_per_game FROM pw GROUP BY position
+),
+scored AS (
+  SELECT pl.*, ng.game_id AS next_game_id, ng.week AS next_week, ng.gameday AS next_gameday, ng.opponent,
+         ROUND(pl.season_tds / pl.games, 2) AS season_tds_per_game,
+         ROUND(pl.last4_tds / NULLIF(pl.last4_games, 0), 2) AS last4_tds_per_game,
+         ROUND(COALESCE(rz.red_zone_touches, 0) / pl.games, 2) AS red_zone_touches_per_game,
+         ROUND(a.allowed_per_game, 2) AS opp_tds_allowed_per_game_to_position,
+         ROUND(LEAST(GREATEST(COALESCE(a.allowed_per_game / NULLIF(lg.league_per_game, 0), 1), 0.6), 1.6), 2)
+           AS opponent_factor,
+         inj.game_status, inj.injury, inj.report_week,
+         ng.week - pl.last_played_week AS weeks_since_last_game
+  FROM player pl
+  JOIN next_game ng ON pl.team = ng.team
+  LEFT JOIN rz ON rz.player_id = pl.player_id
+  LEFT JOIN allowed a ON a.defense = ng.opponent AND a.position = pl.position
+  LEFT JOIN league lg ON lg.position = pl.position
+  LEFT JOIN {s}.injury_status inj ON inj.player_id = pl.player_id
+)
+SELECT player_id, player_name, position, team, opponent, next_week, next_gameday, next_game_id,
+       games, season_tds, season_tds_per_game, last4_tds, last4_tds_per_game, red_zone_touches_per_game,
+       opp_tds_allowed_per_game_to_position, opponent_factor,
+       CASE WHEN report_week = next_week THEN game_status END AS game_status,
+       CASE WHEN report_week = next_week THEN injury END AS injury,
+       weeks_since_last_game,
+       -- Estimated chance of scoring at least one TD. Fitted on 2024 and checked on 2025
+       -- (well calibrated up to ~50%): expected TDs = 0.06 + 0.8 x season TD rate shrunk toward
+       -- the position average (2 games of prior). Recent form and opponent defense did not improve
+       -- the fit, so they are shown above as context only. Discounted for injury status.
+       ROUND(100 * (1 - EXP(-(0.06 + 0.8 * (season_tds + 2 * CASE position WHEN 'QB' THEN 0.12
+                                                                     WHEN 'RB' THEN 0.35
+                                                                     WHEN 'WR' THEN 0.28
+                                                                     ELSE 0.22 END) / (games + 2))))
+             * CASE WHEN report_week = next_week AND game_status = 'Out' THEN 0
+                    WHEN report_week = next_week AND game_status = 'Doubtful' THEN 0.25
+                    WHEN report_week = next_week AND game_status = 'Questionable' THEN 0.85
+                    WHEN weeks_since_last_game > 2 THEN 0.5 ELSE 1 END, 1) AS est_anytime_td_pct
+FROM scored

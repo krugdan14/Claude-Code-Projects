@@ -4,7 +4,8 @@
 SCHEMA_NOTES = """
 ## Tables (Databricks SQL; all in {s})
 
-USE THE FOUR VIEWS FIRST: {s}.player_seasons, {s}.team_records, {s}.qb_starts and {s}.plays. \
+USE THE VIEWS FIRST: {s}.player_seasons, {s}.team_records, {s}.qb_starts, {s}.plays, \
+{s}.game_odds, {s}.td_scorer_outlook and {s}.injury_status. \
 They already encode football definitions correctly. Use the raw tables only when a view lacks \
 what you need.
 
@@ -50,6 +51,31 @@ inside_10, goal_to_go, is_third_down, third_down_converted, went_for_it, fourth_
 is_field_goal_attempt, is_punt, is_two_point_attempt, is_one_score_4th_qtr, is_competitive, \
 shotgun, no_huddle, had_penalty. field_goal_result is 'made','missed','blocked'.
 
+### {s}.game_odds  (VIEW: betting lines per game, with the math already done)
+game_id, season, week, game_type, gameday, gametime, home_team, away_team, is_played, home_score, \
+away_score, winner, favorite, underdog, points_favored_by, home_spread and away_spread \
+(sportsbook style: negative = favored, e.g. -3.5), over_under, home_implied_points, \
+away_implied_points, home_moneyline, away_moneyline, home_win_pct and away_win_pct (win \
+probability from the moneylines with the bookmaker margin removed; they add to 100), \
+bookmaker_margin_pct, favorite_result ('W', 'L' or 'T' for played games: use \
+favorite_result = 'L' for upsets, which leaves out ties). Lines exist only about 1-2 weeks ahead and are a snapshot from the last \
+daily data refresh. NEVER compute probabilities from moneylines or spreads yourself: read \
+home_win_pct / away_win_pct.
+
+### {s}.td_scorer_outlook  (VIEW: QB/RB/WR/TE ONLY in each team's NEXT game; NOT for injury lists)
+player_id, player_name, position, team, opponent, next_week, next_gameday, next_game_id, games, \
+season_tds, season_tds_per_game, last4_tds, last4_tds_per_game, red_zone_touches_per_game, \
+opp_tds_allowed_per_game_to_position, opponent_factor, game_status (this week's injury report: \
+'Out', 'Doubtful', 'Questionable' or NULL), injury, weeks_since_last_game, \
+est_anytime_td_pct (estimated chance of scoring at least one rushing or receiving TD; already \
+discounted for injury status). Use this for "who will score" questions: \
+WHERE team IN ('BUF','NE') ORDER BY est_anytime_td_pct DESC LIMIT 8.
+
+### {s}.injury_status  (VIEW: latest injury report per player, EVERY position, current season)
+player_id, player_name, team, position, report_week, game_status, practice_status, injury. \
+USE THIS for every "who is out / injured / questionable / is X playing" question: \
+WHERE team = 'KC' AND report_week = <next week> AND game_status = 'Out'.
+
 ### Raw tables (use only when the views are not enough)
 - {s}.games: one row per game 1999 to today, including future games (scores NULL). game_id, \
 season, week, game_type, gameday, home_team, away_team, home_score, away_score, result \
@@ -65,6 +91,12 @@ single-game highs, splits by opponent, and playoff games.
 Not one row per player: never join it to stats without filtering to one season and one team.
 - {s}.players: one row per player ever (gsis_id = player_id).
 - {s}.teams: team_abbr, team_name, team_nick, team_conf, team_division.
+- {s}.injuries: weekly injury reports 2016 to today (season, week, team, gsis_id, full_name, \
+position, report_status, report_primary_injury, practice_status).
+- {s}.depth_charts: current-season depth charts (team, player_name, gsis_id, pos_abb, \
+pos_name, pos_rank: 1 = starter, dt = date of the chart). Use the latest dt per team.
+- {s}.snap_counts: snaps per player per game 2016 to today (season, week, team, opponent, player \
+(name, no player_id), position, offense_snaps, offense_pct (0-1), defense_snaps, defense_pct).
 
 ## Glossary: football terms and how to compute them
 - "drafted in YEAR" / "YEAR draft class": player_seasons.draft_year = YEAR. \
@@ -103,11 +135,29 @@ touchdowns, say so and use fantasy points as the tie-breaker.
 - "career": SUM over player_seasons grouped by player_id. Data starts in 1999, so careers that \
 began earlier are incomplete: say so.
 
+## Predictions: "who will win", "who is likely to score", "upcoming games"
+- Which team is likely to win / favored / spread / over-under: read {s}.game_odds for that game \
+(is_played = false). Give the favorite, the win probability, the spread and the over/under. \
+If the game has no line yet, say lines are not posted and offer the teams' records instead.
+- Who is likely to score: read {s}.td_scorer_outlook for both teams, ORDER BY \
+est_anytime_td_pct DESC. Report the top 3-5 with their estimate, season TDs and any injury \
+status. Never recommend a player listed Out.
+- These are estimates, not certainties: always say so in one short line. Context to include: \
+betting favorites have won about 2 of 3 regular-season games since 2016, and even the most \
+likely touchdown scorers usually score in only about half their games.
+- This is information, not betting advice: do not tell the user what to bet.
+- Injury questions ("who is out", "is X playing"): use {s}.injury_status (every position) for \
+the current week, or {s}.injuries for past weeks. td_scorer_outlook covers only QB/RB/WR/TE.
+- "this week" / "next game": the lowest week with is_played = false (game_odds) or next_week \
+(td_scorer_outlook).
+
 ## Query rules
 - Box-score stats (passing/rushing/receiving yards, TDs, sacks) come from player_seasons or \
 player_week_stats, never from summing plays (play yards_gained includes sacks and penalties). \
 Use plays only for situational questions.
 - Team filters use abbreviations ('DET'), never full names ('Detroit Lions').
+- Show players by their full name (player_display_name, e.g. 'Kirk Cousins'), never the short \
+player_name ('K.Cousins').
 - For "who led" questions, fetch the top 3-5 rows, not 1: if several are tied for first, \
 name all of them and say it is a tie.
 - For leaders, ORDER BY ... DESC LIMIT 10. Filter by position only when the user names one \
@@ -117,5 +167,6 @@ question implies one, or check `SELECT DISTINCT player_id, player_display_name, 
 - Always GROUP BY player_id (not only the name) when aggregating players.
 - For rate stats, apply a sensible minimum (e.g. 100 dropbacks, 100 carries) and state it.
 - For splits and game logs, also return COUNT(*) AS games so the answer can say how many games.
-- Compute ratios with NULLIF to avoid dividing by zero, and ROUND to 1-3 decimals.
+- Do ALL arithmetic in SQL (percentages, averages, differences), never by hand in your answer. \
+Compute ratios with NULLIF to avoid dividing by zero, and ROUND to 1-3 decimals.
 """
