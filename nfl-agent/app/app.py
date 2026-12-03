@@ -1,5 +1,8 @@
 """Streamlit chat UI for the NFL stats agent (runs as a Databricks App)."""
 
+import logging
+import traceback
+
 import streamlit as st
 
 from agent import LLM_ENDPOINT, NFLAgent
@@ -12,6 +15,10 @@ EXAMPLES = [
     "Compare Derrick Henry and Saquon Barkley's 2024 rushing stats",
     "Which teams have the best record at home since 2020?",
 ]
+
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("nfl_app")
 
 
 @st.cache_resource
@@ -67,19 +74,28 @@ if prompt:
     history = [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages]
     steps, answer = [], ""
     with st.chat_message("assistant"):
+        log.info("question: %s", prompt)
         with st.status("Looking that up…", expanded=False) as status:
             pending = None
-            for ev in get_agent().chat(history):
-                if ev.kind == "tool_call":
-                    status.update(label=f"{ev.text}…")
-                    pending = (ev.text, ev.detail)
-                elif ev.kind == "tool_result" and pending:
-                    steps.append((pending[0], pending[1], ev.detail))
-                    pending = None
-                elif ev.kind in ("answer", "error"):
-                    answer = ev.text
-            status.update(label=f"Done · {len(steps)} quer{'y' if len(steps) == 1 else 'ies'}",
-                          state="complete")
+            try:
+                for ev in get_agent().chat(history):
+                    if ev.kind == "tool_call":
+                        status.update(label=f"{ev.text}…")
+                        pending = (ev.text, ev.detail)
+                    elif ev.kind == "tool_result" and pending:
+                        steps.append((pending[0], pending[1], ev.detail))
+                        pending = None
+                    elif ev.kind in ("answer", "error"):
+                        if ev.kind == "error":
+                            log.error("agent error: %s", ev.text)
+                        answer = ev.text
+                status.update(label=f"Done · {len(steps)} quer{'y' if len(steps) == 1 else 'ies'}",
+                              state="complete")
+            except Exception as e:  # noqa: BLE001
+                log.error("chat failed for %r\n%s", prompt, traceback.format_exc())
+                answer = f"Sorry, something went wrong ({type(e).__name__}). Please try again."
+                status.update(label="Something went wrong", state="error")
+        log.info("answered after %d queries", len(steps))
         render_steps(steps)
         st.markdown(answer)
     st.session_state.messages.append({"role": "assistant", "content": answer, "steps": steps})

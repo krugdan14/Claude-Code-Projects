@@ -93,6 +93,13 @@ means the AWAY team was. Check both sides.
 SUM(rushing_yards) / SUM(carries). "yards per attempt": SUM(passing_yards) / SUM(attempts). \
 "passer rating" is not stored: compute the NFL formula only if asked.
 - "touchdowns" for a skill player: rushing_tds + receiving_tds unless the user says which.
+- "against TEAM" / "allowed by TEAM" for players: player_week_stats WHERE opponent_team = 'TEN' \
+(the defense they faced), filtered to the season and usually season_type = 'REG'.
+- "which position scores the most" / "scores against": count touchdowns, \
+SUM(rushing_tds + receiving_tds) grouped by position from player_week_stats (passing TDs are \
+credited to the receiver, so do not add passing_tds). Also show fantasy_points_ppr by position \
+as a second column, and say plainly which measure the answer uses. If two positions tie on \
+touchdowns, say so and use fantasy points as the tie-breaker.
 - "career": SUM over player_seasons grouped by player_id. Data starts in 1999, so careers that \
 began earlier are incomplete: say so.
 

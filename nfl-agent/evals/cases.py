@@ -157,6 +157,12 @@ CASES = [
                     WHERE season=2025 AND season_type='REG' AND yardline_100<=20 AND touchdown=1 AND td_team=posteam
                       AND play_type IN ('pass','run')
                     GROUP BY posteam ORDER BY tds DESC LIMIT 1"""),
+    dict(id="position_scoring_vs_ten_2026", tier=4,
+         q="What position (running back, wide receiver, etc.) scores the most against the 2026 Tennessee Titans?",
+         # top two positions by touchdowns (they may tie); the answer must report both counts
+         golden=f"""SELECT position AS _pos, SUM(rushing_tds + receiving_tds) AS tds FROM {S}.player_week_stats
+                    WHERE season=2026 AND season_type='REG' AND opponent_team='TEN'
+                    GROUP BY position ORDER BY tds DESC LIMIT 2"""),
     dict(id="oldest_qb_start_2025", tier=4,
          q="Who was the oldest quarterback to start a game in the 2025 regular season?",
          golden=f"""SELECT p.display_name AS name FROM (

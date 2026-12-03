@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import os
 import re
 import time
@@ -15,6 +16,8 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.sql import StatementState
 
 from schema_notes import SCHEMA_NOTES
+
+log = logging.getLogger("nfl_agent")
 
 LLM_ENDPOINT = os.getenv("LLM_ENDPOINT", "databricks-gpt-oss-120b")
 CATALOG_SCHEMA = os.getenv("NFL_SCHEMA", "workspace.nfl")
@@ -191,6 +194,7 @@ class NFLAgent:
             try:
                 msg = self._complete(messages)
             except Exception as e:  # noqa: BLE001
+                log.exception("model endpoint %s failed", self.llm_endpoint)
                 yield Event("error", f"The model endpoint failed: {e}")
                 return
             calls = msg.get("tool_calls") or []
@@ -216,14 +220,18 @@ class NFLAgent:
                     args = json.loads(call["function"].get("arguments") or "{}")
                 except json.JSONDecodeError:
                     args = {}
-                if fn == "run_sql":
-                    yield Event("tool_call", "Running SQL", args.get("query", ""))
-                    result = self.run_sql(args.get("query", ""))
-                elif fn == "describe_table":
-                    yield Event("tool_call", f"Looking up columns of {args.get('table')}", "")
-                    result = self.describe_table(args.get("table", ""))
-                else:
-                    result = f"Unknown tool {fn}"
+                try:
+                    if fn == "run_sql":
+                        yield Event("tool_call", "Running SQL", args.get("query", ""))
+                        result = self.run_sql(args.get("query", ""))
+                    elif fn == "describe_table":
+                        yield Event("tool_call", f"Looking up columns of {args.get('table')}", "")
+                        result = self.describe_table(args.get("table", ""))
+                    else:
+                        result = f"Unknown tool {fn}"
+                except Exception as e:  # noqa: BLE001  (permission errors, timeouts, network)
+                    log.exception("tool %s failed", fn)
+                    result = f"Tool error: {type(e).__name__}: {str(e)[:800]}"
                 yield Event("tool_result", fn, result)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
         yield Event("answer", "I couldn't finish that within my query budget. Try asking a narrower question.")
