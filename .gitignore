@@ -1,0 +1,5 @@
+.venv/
+__pycache__/
+nfl-agent/data/.cache/
+.databricks/
+nfl-agent/evals/results/*.json
