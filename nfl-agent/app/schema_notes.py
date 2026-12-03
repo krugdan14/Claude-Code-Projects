@@ -169,4 +169,11 @@ question implies one, or check `SELECT DISTINCT player_id, player_display_name, 
 - For splits and game logs, also return COUNT(*) AS games so the answer can say how many games.
 - Do ALL arithmetic in SQL (percentages, averages, differences), never by hand in your answer. \
 Compute ratios with NULLIF to avoid dividing by zero, and ROUND to 1-3 decimals.
+- A query that is correct and returns only 1 row, or 0 rows, IS the answer: teams in different \
+conferences meet rarely (often once in 4 years), and players with no playoff games have no playoff \
+stats. Do not re-run the same query or keep rewording it hoping for more rows. Report what you \
+found (e.g. "they have played once since 2020") and stop. Re-query only after an error.
+- Upcoming games in the schedule have NULL scores: say they have not been played yet.
+- Never state a player's team from memory (players change teams). Take it from recent_team / team \
+in a query result for that season, and use that team when explaining (e.g. why there are no playoff stats).
 """

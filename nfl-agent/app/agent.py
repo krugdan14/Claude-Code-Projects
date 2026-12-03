@@ -146,12 +146,13 @@ class NFLAgent:
         ).replace(f"(only first {MAX_ROWS} rows shown)", "")
 
     # ---------- LLM loop ----------
-    def _complete(self, messages: list[dict]) -> dict:
+    def _complete(self, messages: list[dict], tools: bool = True) -> dict:
         for attempt in range(4):
             try:
                 resp = self.w.api_client.do(
                     "POST", f"/serving-endpoints/{self.llm_endpoint}/invocations",
-                    body={"messages": messages, "tools": TOOLS, "temperature": 0.1, "max_tokens": 4000},
+                    body={"messages": messages, **({"tools": TOOLS} if tools else {}),
+                          "temperature": 0.1, "max_tokens": 4000},
                 )
                 break
             except Exception as e:  # noqa: BLE001
@@ -234,4 +235,17 @@ class NFLAgent:
                     result = f"Tool error: {type(e).__name__}: {str(e)[:800]}"
                 yield Event("tool_result", fn, result)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
-        yield Event("answer", "I couldn't finish that within my query budget. Try asking a narrower question.")
+        # Out of query rounds: answer from what the queries found instead of giving up.
+        messages.append({"role": "user", "content":
+                         "You have used all your queries. Do not call any more tools. Answer my question now "
+                         "using only the query results above. If something is missing, say what you could not "
+                         "confirm."})
+        try:
+            msg = self._complete(messages, tools=False)
+            text = re.sub(r"\s?【[^】]*】", "", msg.get("content") or "").strip()
+        except Exception:  # noqa: BLE001
+            log.exception("final answer after query budget failed")
+            text = ""
+        log.warning("hit the query budget (%d rounds)", MAX_TOOL_ROUNDS)
+        yield Event("answer", text or
+                    "I couldn't finish that within my query budget. Try asking a narrower question.")
