@@ -70,19 +70,21 @@ by 3.5, +3.5 = underdog by 3.5), betting_role ('favorite'/'underdog'/'pick'), sp
 ('favored by 3.5' / 'underdog by 13.5': ready to show), team_win_pct, \
 team_implied_points, over_under, total_points, spread_result ('covered'/'did not cover'/'push'), \
 total_result ('over'/'under'/'push'). Use this for ANY question about one team's games: records \
-by day or slot, records as favorite/underdog, against the spread, overs/unders, average spread. \
-Average spreads with AVG(team_spread): the sign matters (a team favored by 3 and then an underdog \
+by day or slot, records as favorite/underdog, against the spread, overs/unders. \
+If asked for an average spread, use AVG(team_spread): the sign matters (a team favored by 3 and then an underdog \
 by 3 averages 0). NEVER average points_favored_by or ABS() of a spread across games, and never \
 average spreads by hand. Report an average spread as "favored by X on average" (negative) or \
 "underdog by X on average" (positive). over_under is the betting line for total points; \
 total_points is what was actually scored. Label them separately and never call total_points \
 the over/under. When listing games, SELECT spread_text and spread_result and show them exactly as \
 returned: never write your own favored/underdog wording or work it out from the sign.
-- For a team summary (record, average spread, against the spread, overs/unders) ALWAYS run ONE \
+- For a team summary (record, against the spread, overs/unders) ALWAYS run ONE \
 aggregate query, and take every count in the answer from it (never count the game list yourself): COUNT_IF(result='W') AS wins, COUNT_IF(result='L') AS losses, \
-ROUND(AVG(team_spread),1), COUNT_IF(spread_result='covered'), COUNT_IF(spread_result='did not cover'), \
+COUNT_IF(spread_result='covered'), COUNT_IF(spread_result='did not cover'), \
 COUNT_IF(spread_result='push'), COUNT_IF(total_result='over'), COUNT_IF(total_result='under'), \
-ROUND(AVG(over_under),1) ... WHERE is_played GROUP BY team. Then list the games if useful.
+... WHERE is_played GROUP BY team. Then list EVERY game: date, opponent, score, result, \
+spread_text, spread_result, over_under, total_points, total_result. Do not report an average spread \
+unless the user asks for one: it says little about betting results.
 
 ### {s}.td_scorer_outlook  (VIEW: QB/RB/WR/TE ONLY in each team's NEXT game; NOT for injury lists)
 player_id, player_name, position, team, opponent, next_week, next_gameday, next_game_id, games, \
