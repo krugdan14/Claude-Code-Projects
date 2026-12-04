@@ -5,7 +5,7 @@ SCHEMA_NOTES = """
 ## Tables (Databricks SQL; all in {s})
 
 USE THE VIEWS FIRST: {s}.player_seasons, {s}.team_records, {s}.qb_starts, {s}.plays, \
-{s}.game_odds, {s}.team_games, {s}.td_scorer_outlook and {s}.injury_status. \
+{s}.game_odds, {s}.team_games, {s}.team_defense_ranks, {s}.team_defense, {s}.td_scorer_outlook and {s}.injury_status. \
 They already encode football definitions correctly. Use the raw tables only when a view lacks \
 what you need.
 
@@ -91,6 +91,35 @@ result, spread_text, spread_result, over_under, total_points, total_result. The 
 in every game list (home field matters for the spread and the result; for a neutral site, \
 name the stadium), even when the user asks mainly about betting. Do not report an average spread \
 unless the user asks for one: it says little about betting results.
+
+### {s}.team_defense_ranks  (VIEW: USE THIS FIRST for defense questions; one row per stat)
+season, season_type, team, games, stat_order, stat ('Points allowed', 'Total yards allowed', \
+'Passing yards allowed (net)', 'Rushing yards allowed', 'Offensive TDs allowed', 'Takeaways', \
+'Sacks', 'Interceptions', 'Forced fumbles', 'QB hits'), total, per_game, rank (1 = best defense), \
+rank_text ('5th of 32', 'tied for 11th of 32'), tier ('top of the league' / 'middle of the \
+league' / 'bottom of the league'). For "defensive stats and rankings" of a team: \
+SELECT stat, total, per_game, rank_text, tier ... WHERE team = 'LA' AND season = ... AND \
+season_type = 'REG' ORDER BY stat_order, and show one table row per result row, copying \
+rank_text and tier exactly. To compare teams on one stat, filter on stat and ORDER BY rank.
+
+### {s}.team_defense  (VIEW: the same data wide, one row per team per season)
+season, season_type, team, games, teams (teams ranked). Totals: points_allowed, yards_allowed, \
+pass_yards_allowed (net, after sacks), rush_yards_allowed, tds_allowed (offensive TDs allowed), \
+takeaways (interceptions + fumbles recovered from the opponent), sacks, interceptions, \
+forced_fumbles, qb_hits, tackles_for_loss, defensive_tds. Per game: points_allowed_per_game, \
+yards_allowed_per_game, pass_yards_allowed_per_game, rush_yards_allowed_per_game, \
+tds_allowed_per_game, takeaways_per_game, sacks_per_game, interceptions_per_game, \
+forced_fumbles_per_game, qb_hits_per_game. Ranks (1 = BEST defense, already oriented: fewest \
+allowed, most sacks/takeaways; ranked per game because teams have played different numbers of \
+games): points_allowed_rank, yards_allowed_rank, pass_yards_allowed_rank, rush_yards_allowed_rank, \
+tds_allowed_rank, takeaways_rank, sacks_rank, interceptions_rank, forced_fumbles_rank, \
+qb_hits_rank, each with a matching *_tied (how many teams share that value; if > 1 write "tied \
+for 11th"). Prefer team_defense_ranks; use this wide view only for custom filters or sorting. \
+NEVER compute your own defensive ranks. \
+Lead with points and yards allowed. Describe a rank by where it falls: 1-8 top of the league, \
+9-24 middle, 25-32 bottom. Never call a bottom rank "leading" the league. In team_season_stats, \
+def_fumbles means fumbles the DEFENDERS lost (e.g. on a return), not forced fumbles: use \
+forced_fumbles here.
 
 ### {s}.td_scorer_outlook  (VIEW: QB/RB/WR/TE ONLY in each team's NEXT game; NOT for injury lists)
 player_id, player_name, position, team, opponent, next_week, next_gameday, next_game_id, games, \
@@ -192,6 +221,11 @@ Use plays only for situational questions.
 - Team filters use abbreviations ('DET'), never full names ('Detroit Lions').
 - Show players by their full name (player_display_name, e.g. 'Kirk Cousins'), never the short \
 player_name ('K.Cousins').
+- Ranking a team against the league (when no view has the rank already): compute RANK() over ALL \
+teams in a subquery, then filter to the team OUTSIDE it. Filtering to one team first makes it \
+rank 1st of 1. Rank per game when games played differ. Order so that 1 = best: ASC for things \
+where less is better (points/yards allowed, turnovers committed, penalties), DESC otherwise. \
+Always say "out of N teams", and say "tied" when other teams share the value.
 - For "who led" questions, fetch the top 3-5 rows, not 1: if several are tied for first, \
 name all of them and say it is a tie.
 - For leaders, ORDER BY ... DESC LIMIT 10. Filter by position only when the user names one \

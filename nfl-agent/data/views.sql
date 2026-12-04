@@ -196,6 +196,96 @@ SELECT s.game_id, s.season, s.week, s.game_type, s.gameday, g.weekday,
             WHEN s.points_for + s.points_against < s.over_under THEN 'under' ELSE 'push' END AS total_result
 FROM sides s JOIN {s}.games g USING (game_id)
 ;;
+CREATE OR REPLACE VIEW {s}.team_defense
+COMMENT 'Team defense per season: totals, per-game values, and league ranks (1 = best defense, already oriented: fewest points/yards allowed, most sacks/takeaways). *_tied = how many teams share that value.'
+AS
+WITH g AS (  -- one row per team per game: the team's own defensive stats plus what its opponent gained
+  SELECT t.season, t.season_type, t.team,
+         o.passing_yards + o.sack_yards_lost AS pass_yds_net,  -- sack_yards_lost is negative
+         o.rushing_yards, o.passing_tds + o.rushing_tds AS off_tds,
+         o.passing_interceptions + o.fumbles_lost_total AS takeaways,
+         t.def_sacks, t.def_interceptions, t.def_fumbles_forced, t.def_qb_hits, t.def_tackles_for_loss, t.def_tds
+  FROM {s}.team_week_stats t
+  JOIN {s}.team_week_stats o
+    ON o.season = t.season AND o.week = t.week AND o.season_type = t.season_type
+   AND o.team = t.opponent_team AND o.opponent_team = t.team
+),
+agg AS (
+  SELECT g.season, g.season_type, g.team, COUNT(*) AS games,
+         MAX(r.points_against) AS points_allowed,
+         SUM(pass_yds_net + rushing_yards) AS yards_allowed, SUM(pass_yds_net) AS pass_yards_allowed,
+         SUM(rushing_yards) AS rush_yards_allowed, SUM(off_tds) AS tds_allowed, SUM(takeaways) AS takeaways,
+         SUM(def_sacks) AS sacks, SUM(def_interceptions) AS interceptions, SUM(def_fumbles_forced) AS forced_fumbles,
+         SUM(def_qb_hits) AS qb_hits, SUM(def_tackles_for_loss) AS tackles_for_loss, SUM(def_tds) AS defensive_tds
+  FROM g JOIN {s}.team_records r
+    ON r.team = g.team AND r.season = g.season AND r.season_type = g.season_type
+  GROUP BY g.season, g.season_type, g.team
+),
+pg AS (
+  SELECT agg.*,
+       ROUND(points_allowed / games, 2) AS points_allowed_per_game,
+       ROUND(yards_allowed / games, 2) AS yards_allowed_per_game,
+       ROUND(pass_yards_allowed / games, 2) AS pass_yards_allowed_per_game,
+       ROUND(rush_yards_allowed / games, 2) AS rush_yards_allowed_per_game,
+       ROUND(tds_allowed / games, 2) AS tds_allowed_per_game,
+       ROUND(takeaways / games, 2) AS takeaways_per_game,
+       ROUND(sacks / games, 2) AS sacks_per_game,
+       ROUND(interceptions / games, 2) AS interceptions_per_game,
+       ROUND(forced_fumbles / games, 2) AS forced_fumbles_per_game,
+       ROUND(qb_hits / games, 2) AS qb_hits_per_game,
+       COUNT(*) OVER (PARTITION BY season, season_type) AS teams
+  FROM agg
+)
+SELECT pg.*,
+       RANK() OVER (PARTITION BY season, season_type ORDER BY points_allowed_per_game ASC) AS points_allowed_rank,
+       COUNT(*) OVER (PARTITION BY season, season_type, points_allowed_per_game) AS points_allowed_tied,
+       RANK() OVER (PARTITION BY season, season_type ORDER BY yards_allowed_per_game ASC) AS yards_allowed_rank,
+       COUNT(*) OVER (PARTITION BY season, season_type, yards_allowed_per_game) AS yards_allowed_tied,
+       RANK() OVER (PARTITION BY season, season_type ORDER BY pass_yards_allowed_per_game ASC) AS pass_yards_allowed_rank,
+       COUNT(*) OVER (PARTITION BY season, season_type, pass_yards_allowed_per_game) AS pass_yards_allowed_tied,
+       RANK() OVER (PARTITION BY season, season_type ORDER BY rush_yards_allowed_per_game ASC) AS rush_yards_allowed_rank,
+       COUNT(*) OVER (PARTITION BY season, season_type, rush_yards_allowed_per_game) AS rush_yards_allowed_tied,
+       RANK() OVER (PARTITION BY season, season_type ORDER BY tds_allowed_per_game ASC) AS tds_allowed_rank,
+       COUNT(*) OVER (PARTITION BY season, season_type, tds_allowed_per_game) AS tds_allowed_tied,
+       RANK() OVER (PARTITION BY season, season_type ORDER BY takeaways_per_game DESC) AS takeaways_rank,
+       COUNT(*) OVER (PARTITION BY season, season_type, takeaways_per_game) AS takeaways_tied,
+       RANK() OVER (PARTITION BY season, season_type ORDER BY sacks_per_game DESC) AS sacks_rank,
+       COUNT(*) OVER (PARTITION BY season, season_type, sacks_per_game) AS sacks_tied,
+       RANK() OVER (PARTITION BY season, season_type ORDER BY interceptions_per_game DESC) AS interceptions_rank,
+       COUNT(*) OVER (PARTITION BY season, season_type, interceptions_per_game) AS interceptions_tied,
+       RANK() OVER (PARTITION BY season, season_type ORDER BY forced_fumbles_per_game DESC) AS forced_fumbles_rank,
+       COUNT(*) OVER (PARTITION BY season, season_type, forced_fumbles_per_game) AS forced_fumbles_tied,
+       RANK() OVER (PARTITION BY season, season_type ORDER BY qb_hits_per_game DESC) AS qb_hits_rank,
+       COUNT(*) OVER (PARTITION BY season, season_type, qb_hits_per_game) AS qb_hits_tied
+FROM pg
+;;
+CREATE OR REPLACE VIEW {s}.team_defense_ranks
+COMMENT 'Team defense, one row per team per season per stat, with the league rank written out (1 = best defense). Easiest view to read for defense questions.'
+AS
+WITH u AS (
+  SELECT season, season_type, team, games, teams,
+    stack(10,
+    1, 'Points allowed', CAST(points_allowed AS DOUBLE), points_allowed_per_game, points_allowed_rank, points_allowed_tied,
+    2, 'Total yards allowed', CAST(yards_allowed AS DOUBLE), yards_allowed_per_game, yards_allowed_rank, yards_allowed_tied,
+    3, 'Passing yards allowed (net)', CAST(pass_yards_allowed AS DOUBLE), pass_yards_allowed_per_game, pass_yards_allowed_rank, pass_yards_allowed_tied,
+    4, 'Rushing yards allowed', CAST(rush_yards_allowed AS DOUBLE), rush_yards_allowed_per_game, rush_yards_allowed_rank, rush_yards_allowed_tied,
+    5, 'Offensive TDs allowed', CAST(tds_allowed AS DOUBLE), tds_allowed_per_game, tds_allowed_rank, tds_allowed_tied,
+    6, 'Takeaways', CAST(takeaways AS DOUBLE), takeaways_per_game, takeaways_rank, takeaways_tied,
+    7, 'Sacks', CAST(sacks AS DOUBLE), sacks_per_game, sacks_rank, sacks_tied,
+    8, 'Interceptions', CAST(interceptions AS DOUBLE), interceptions_per_game, interceptions_rank, interceptions_tied,
+    9, 'Forced fumbles', CAST(forced_fumbles AS DOUBLE), forced_fumbles_per_game, forced_fumbles_rank, forced_fumbles_tied,
+    10, 'QB hits', CAST(qb_hits AS DOUBLE), qb_hits_per_game, qb_hits_rank, qb_hits_tied) AS (stat_order, stat, total, per_game, rank, teams_tied)
+  FROM {s}.team_defense
+)
+SELECT season, season_type, team, games, stat_order, stat, total, per_game, rank,
+       concat(IF(teams_tied > 1, 'tied for ', ''), rank,
+              CASE WHEN rank % 100 BETWEEN 11 AND 13 THEN 'th' WHEN rank % 10 = 1 THEN 'st'
+                   WHEN rank % 10 = 2 THEN 'nd' WHEN rank % 10 = 3 THEN 'rd' ELSE 'th' END,
+              ' of ', teams) AS rank_text,  -- e.g. '5th of 32', 'tied for 11th of 32'
+       CASE WHEN rank <= teams / 4 THEN 'top of the league' WHEN rank > teams * 3 / 4 THEN 'bottom of the league'
+            ELSE 'middle of the league' END AS tier
+FROM u
+;;
 CREATE OR REPLACE VIEW {s}.injury_status
 COMMENT 'Latest official injury report entry per player for the current season.'
 AS

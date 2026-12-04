@@ -202,6 +202,32 @@ CASES = [
                           WHERE tm IN (home_team, away_team) AND season BETWEEN 2024 AND 2026
                             AND weekday='Thursday' AND gametime >= '19:00' AND home_score IS NOT NULL) x
                     JOIN {S}.teams t ON t.team_abbr = x.tm GROUP BY t.team_name"""),
+    dict(id="defense_rank_la_2026", tier=4,
+         q="What are the defensive stats and rankings for the 2026 Rams?",
+         # golden from raw tables (independent of team_defense): points allowed per game and its rank,
+         # and sacks per game rank, both out of 32 with 1 = best
+         golden=f"""WITH pa AS (SELECT team, points_against / games AS ppg FROM {S}.team_records
+                                 WHERE season=2026 AND season_type='REG'),
+                         sk AS (SELECT team, def_sacks / games AS spg, def_qb_hits / games AS qbh FROM {S}.team_season_stats
+                                 WHERE season=2026 AND season_type='REG'),
+                         r AS (SELECT pa.team, ROUND(ppg, 1) AS ppg, RANK() OVER (ORDER BY ppg) AS ppg_rank,
+                                      RANK() OVER (ORDER BY spg DESC) AS sacks_rank,
+                                      RANK() OVER (ORDER BY qbh DESC) AS qb_hits_rank
+                               FROM pa JOIN sk USING (team))
+                    SELECT ppg, ppg_rank, sacks_rank, qb_hits_rank FROM r WHERE team = 'LA'"""),
+    dict(id="defense_rank_ari_2026", tier=4,
+         q="How does the 2026 Arizona Cardinals defense rank in the league?",
+         # golden from raw tables (independent of team_defense): points allowed per game and its rank,
+         # and sacks per game rank, both out of 32 with 1 = best
+         golden=f"""WITH pa AS (SELECT team, points_against / games AS ppg FROM {S}.team_records
+                                 WHERE season=2026 AND season_type='REG'),
+                         sk AS (SELECT team, def_sacks / games AS spg, def_qb_hits / games AS qbh FROM {S}.team_season_stats
+                                 WHERE season=2026 AND season_type='REG'),
+                         r AS (SELECT pa.team, ROUND(ppg, 1) AS ppg, RANK() OVER (ORDER BY ppg) AS ppg_rank,
+                                      RANK() OVER (ORDER BY spg DESC) AS sacks_rank,
+                                      RANK() OVER (ORDER BY qbh DESC) AS qb_hits_rank
+                               FROM pa JOIN sk USING (team))
+                    SELECT ppg, ppg_rank, sacks_rank, qb_hits_rank FROM r WHERE team = 'ARI'"""),
     dict(id="next_game_td_scorer_det", tier=5,
          q="Who is most likely to score a touchdown in the Detroit Lions' next game?",
          # checks that the agent reads the outlook view rather than inventing its own method
